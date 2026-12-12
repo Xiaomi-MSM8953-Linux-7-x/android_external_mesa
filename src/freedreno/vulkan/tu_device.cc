@@ -2510,7 +2510,7 @@ tu_physical_device_get_global_priority_properties(const struct tu_physical_devic
       return;
    }
 
-   props->priorityCount = MIN2(pdevice->submitqueue_priority_count, 3);
+   props->priorityCount = MIN2(pdevice->submitqueue_priority_count, 4);
    switch (props->priorityCount) {
    case 1:
       props->priorities[0] = VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR;
