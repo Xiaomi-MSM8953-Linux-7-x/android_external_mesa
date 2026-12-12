@@ -2791,10 +2791,17 @@ ir3_ra_get_reg_file_limits(struct ir3_shader_variant *v)
       .shared_half = RA_SHARED_HALF_SIZE,
    };
 
-   if (v->mergedregs && mesa_shader_stage_is_compute(v->type) &&
+   /* Without merged registers ir3_ra() takes the budget of a barrier for the
+    * whole file, the half registers included. Bound the full ones by it
+    * here as well: what is lowered to scratch is decided on this limit, and
+    * an array left to RA that is larger than the budget cannot be spilled
+    * (an array of 12 vec4 with 256 invocations failed to compile on a5xx).
+    */
+   if (mesa_shader_stage_is_compute(v->type) &&
        v->shader->nir->info.uses_control_barrier) {
       limit_pressure.full =
-         MIN2(limit_pressure.full, calc_cs_barrier_reg_budget(v, true));
+         MIN2(limit_pressure.full,
+              calc_cs_barrier_reg_budget(v, v->mergedregs));
    }
 
    /* If the user forces a doubled threadsize, we may have to lower the limit
