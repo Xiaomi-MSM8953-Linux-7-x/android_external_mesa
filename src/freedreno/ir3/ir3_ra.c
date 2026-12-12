@@ -2732,14 +2732,17 @@ calc_cs_barrier_reg_budget(struct ir3_shader_variant *v,
 {
    const struct ir3_compiler *compiler = v->compiler;
 
-   /* Adreno 505, measured: a workgroup with a barrier runs when, counted in
+   /* Adreno 505, measured (the A506 hangs past it too, see below): a
+    * workgroup with a barrier runs when, counted in
     * waves of 64 invocations whatever the threadsize, its waves take at most
     * 64 half vec4 registers per invocation in all, a full one counting as
     * two: it faults past that (8 waves of 4 full registers run, 7 of 4 full
     * and 1 half run, 8 of them do not; 3 waves of 9 full and 2 half run, of
-    * 9 and 4 do not).
+    * 9 and 4 do not). On an Adreno 506, 2 waves of 27 full and 1 half hung
+    * the GPU (a clspv matrix product of Geekbench 7, 32x4 invocations).
     */
-   if (fd_dev_gpu_id(compiler->dev_id) == 505) {
+   if (fd_dev_gpu_id(compiler->dev_id) == 505 ||
+       fd_dev_gpu_id(compiler->dev_id) == 506) {
       unsigned threads_per_wg =
          v->local_size_variable
             ? compiler->max_variable_workgroup_size
