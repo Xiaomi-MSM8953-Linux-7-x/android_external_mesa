@@ -240,7 +240,8 @@ fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
     * The targets with UBWC flags and the multisampled ones are drawn in
     * GMEM, as the depth-only passes: they keep the fast clear.
     */
-   if (ctx->screen->gpu_id == 505 && pfb->nr_cbufs > 0 && pfb->samples <= 1) {
+   if ((ctx->screen->gpu_id == 505 || ctx->screen->gpu_id == 506) &&
+       pfb->nr_cbufs > 0 && pfb->samples <= 1) {
       bool ubwc = false;
 
       for (unsigned i = 0; i < pfb->nr_cbufs; i++) {

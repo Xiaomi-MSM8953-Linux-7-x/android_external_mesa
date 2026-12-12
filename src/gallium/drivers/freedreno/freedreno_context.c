@@ -722,7 +722,8 @@ fd_context_init(struct fd_context *ctx, struct pipe_screen *pscreen,
    /* Avoid the interpolation seam between two blit triangles on A504 and
     * A505 (dEQP-GLES3.functional.fbo.blit.rect.nearest_consistency_*).
     */
-   if (screen->gpu_id == 504 || screen->gpu_id == 505)
+   if (screen->gpu_id == 504 || screen->gpu_id == 505 ||
+       screen->gpu_id == 506)
       ctx->blitter->use_single_triangle = true;
 
    list_inithead(&ctx->hw_active_queries);
