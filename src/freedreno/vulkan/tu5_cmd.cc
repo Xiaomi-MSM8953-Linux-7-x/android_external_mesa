@@ -1731,6 +1731,22 @@ tu5_dispatch(struct tu_cmd_buffer *cmd, const uint32_t *blocks,
    tu5_event_write(cmd, cs, CACHE_FLUSH_TS, true);
    tu5_cache_flush(cs);
    cmd->state.a5xx_writes = false;
+
+   /* Let the ring of a higher priority in after the dispatch. The kernel
+    * yields at the end of a submit only, and what else is to be drawn waits
+    * for all of it: the frames of the UI waited 4.6 s for a submit of 165
+    * dispatches (Geekbench 7), and past 10 s the kernel takes it for a
+    * preemption that timed out and resets the GPU. A yield is taken in an
+    * IB2, and only where the CP does not read it ahead of what runs: the
+    * read ahead is of some 1000 dwords, 10 dispatches here. With one ring
+    * there is no preemption, and old microcode faults on the yield.
+    */
+   if (cmd->device->physical_device->submitqueue_priority_count > 3) {
+      tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
+      tu_cs_emit_pkt7(cs, CP_INDIRECT_BUFFER, 3);
+      tu_cs_emit_qw(cs, global_iova(cmd, a5xx_yield_ib));
+      tu_cs_emit(cs, 5);
+   }
 }
 
 /* The descriptor of an image view, for write_image_descriptor() */

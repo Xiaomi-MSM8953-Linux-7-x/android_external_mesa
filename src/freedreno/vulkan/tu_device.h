@@ -238,6 +238,9 @@ struct tu6_global
 
    alignas(16) uint32_t cs_indirect_xyz[12];
 
+   /* a5xx: a CP_CONTEXT_SWITCH_YIELD, to call as an IB2 */
+   uint32_t a5xx_yield_ib[8];
+
    uint32_t vsc_state[32];
 
    uint64_t bv_predicate;

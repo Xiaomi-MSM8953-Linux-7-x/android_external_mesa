@@ -3620,6 +3620,11 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
    global->predicate = 0;
    global->vtx_stats_query_not_running = 1;
    global->dbg_one = (uint32_t)-1;
+   global->a5xx_yield_ib[0] = pm4_pkt7_hdr(CP_CONTEXT_SWITCH_YIELD, 4);
+   global->a5xx_yield_ib[1] = 0;
+   global->a5xx_yield_ib[2] = 0;
+   global->a5xx_yield_ib[3] = 1;
+   global->a5xx_yield_ib[4] = 1;
    global->dbg_gmem_total_loads = 0;
    global->dbg_gmem_taken_loads = 0;
    global->dbg_gmem_total_stores = 0;
