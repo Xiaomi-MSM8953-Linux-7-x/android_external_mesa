@@ -155,12 +155,20 @@ fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
     * query is active.
     */
    bool samples_passed = (ctx->occlusion_queries_active > 0);
+   uint32_t val = COND(binning, A5XX_RB_RENDER_CNTL_BINNING_PASS) |
+                  COND(binning, A5XX_RB_RENDER_CNTL_DISABLE_COLOR_PIPE) |
+                  COND(samples_passed, A5XX_RB_RENDER_CNTL_SAMPLES_PASSED) |
+                  COND(!blit, 0x8);
+
+   /* the UBWC flags of the targets are patched in by the flush, which knows
+    * whether the draws go to GMEM or to system memory (see
+    * patch_render_cntl())
+    */
    OUT_PKT4(ring, REG_A5XX_RB_RENDER_CNTL, 1);
-   OUT_RING(ring, 0x00000000 | /* RB_RENDER_CNTL */
-                     COND(binning, A5XX_RB_RENDER_CNTL_BINNING_PASS) |
-                     COND(binning, A5XX_RB_RENDER_CNTL_DISABLE_COLOR_PIPE) |
-                     COND(samples_passed, A5XX_RB_RENDER_CNTL_SAMPLES_PASSED) |
-                     COND(!blit, 0x8));
+   if (binning)
+      OUT_RING(ring, val);
+   else
+      OUT_RINGP(ring, val, &ctx->batch->rbrc_patches);
 
    OUT_PKT4(ring, REG_A5XX_GRAS_SC_CNTL, 1);
    OUT_RING(ring, 0x00000008 | /* GRAS_SC_CNTL */

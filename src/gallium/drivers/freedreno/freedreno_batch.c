@@ -127,7 +127,7 @@ fd_batch_create(struct fd_context *ctx, bool nondraw)
       batch->gmem_patches = UTIL_DYNARRAY_INIT;
    }
 
-   if (is_a3xx(ctx->screen)) {
+   if (is_a3xx(ctx->screen) || is_a5xx(ctx->screen)) {
       batch->rbrc_patches = UTIL_DYNARRAY_INIT;
    }
 
@@ -297,7 +297,7 @@ __fd_batch_destroy_locked(struct fd_batch *batch)
       util_dynarray_fini(&batch->gmem_patches);
    }
 
-   if (is_a3xx(batch->ctx->screen))
+   if (is_a3xx(batch->ctx->screen) || is_a5xx(batch->ctx->screen))
       util_dynarray_fini(&batch->rbrc_patches);
 
    while (batch->samples.size > 0) {

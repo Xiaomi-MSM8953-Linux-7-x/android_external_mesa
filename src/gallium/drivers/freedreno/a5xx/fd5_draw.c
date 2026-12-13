@@ -11,6 +11,7 @@
 #include "util/u_prim.h"
 #include "util/u_string.h"
 
+#include "freedreno_blitter.h"
 #include "freedreno_resource.h"
 #include "freedreno_state.h"
 
@@ -247,6 +248,10 @@ fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
 {
    struct fd_ringbuffer *ring = ctx->batch->draw;
    struct pipe_framebuffer_state *pfb = &ctx->batch->framebuffer;
+   bool defer_zs = pfb->zsbuf.texture &&
+                   (buffers & (FD_BUFFER_DEPTH | FD_BUFFER_STENCIL)) &&
+                   !is_z32(pfb->zsbuf.format) &&
+                   can_defer_zs_clear(ctx->batch, buffers);
 
    /* Fast clears leave stale pixels with A504 bypass rendering.  Use the
     * generic clear path until the fast-clear interaction is understood.
@@ -259,21 +264,23 @@ fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
     * resolve engine goes by blocks of 16x4 pixels, and some of them came
     * out with the clear colour over what was drawn after the clear
     * (dEQP-GLES2.functional.color_clear.*, fragment_ops.*, fbo.render.*).
-    * The targets with UBWC flags and the multisampled ones are drawn in
-    * GMEM, as the depth-only passes: they keep the fast clear.
+    * The targets with UBWC flags are drawn there too (see
+    * patch_render_cntl()). The multisampled ones are drawn in GMEM, as the
+    * depth-only passes: they keep the fast clear.
+    *
+    * A clear of the depth/stencil buffer before the draws is held back
+    * still (see can_defer_zs_clear()), with the colour drawn by u_blitter.
     */
    if ((ctx->screen->gpu_id == 505 || ctx->screen->gpu_id == 506) &&
        pfb->nr_cbufs > 0 && pfb->samples <= 1) {
-      bool ubwc = false;
-
-      for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
-         if (pfb->cbufs[i].texture &&
-             fd_resource(pfb->cbufs[i].texture)->layout.ubwc)
-            ubwc = true;
-      }
-
-      if (!ubwc)
+      if (!defer_zs)
          return false;
+
+      if (buffers & FD_BUFFER_COLOR) {
+         fd_blitter_clear(&ctx->base, buffers & FD_BUFFER_COLOR, color, depth,
+                          stencil);
+         buffers &= ~FD_BUFFER_COLOR;
+      }
    }
 
    if ((buffers & (FD_BUFFER_DEPTH | FD_BUFFER_STENCIL)) &&
@@ -351,7 +358,7 @@ fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
        * that always passes and no writes does not need the buffer in GMEM,
        * which halves the bins.
        */
-      if (can_defer_zs_clear(ctx->batch, buffers)) {
+      if (defer_zs) {
          struct fd_resource *rsc = fd_resource(pfb->zsbuf.texture);
 
          /* the clear itself is the one write since the last one in memory */

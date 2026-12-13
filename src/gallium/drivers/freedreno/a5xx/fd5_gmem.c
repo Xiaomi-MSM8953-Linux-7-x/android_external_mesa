@@ -101,8 +101,8 @@ emit_mrt(struct fd_ringbuffer *ring, unsigned nr_bufs,
                         COND(uint, A5XX_SP_FS_MRT_REG_COLOR_UINT) |
                         COND(srgb, A5XX_SP_FS_MRT_REG_COLOR_SRGB));
 
-      /* the UBWC flags, in system memory: for the loads of the tiles (the
-       * targets with them are drawn in GMEM, see fd_gmem_render_tiles())
+      /* the UBWC flags, in system memory: for the draws there and the
+       * loads of the tiles (see patch_render_cntl())
        */
       OUT_PKT4(ring, REG_A5XX_RB_MRT_FLAG_BUFFER(i), 4);
       if (!gmem && rsc && rsc->layout.ubwc) {
@@ -336,6 +336,28 @@ emit_zs_clear_gmem(struct fd_batch *batch, struct fd_ringbuffer *ring) assert_dt
    OUT_RING(ring, 0x00000000);
 }
 
+/* The draws into targets with UBWC flags write the flags with the texels
+ * in system memory; in GMEM the loads and stores of the tiles have them.
+ */
+static void
+patch_render_cntl(struct fd_batch *batch, bool sysmem)
+{
+   struct pipe_framebuffer_state *pfb = &batch->framebuffer;
+   uint32_t flags = 0;
+
+   for (unsigned i = 0; sysmem && i < pfb->nr_cbufs; i++) {
+      if (pfb->cbufs[i].texture && fd_resource(pfb->cbufs[i].texture)->layout.ubwc)
+         flags |= A5XX_RB_RENDER_CNTL_FLAG_MRTS(1 << i) |
+                  A5XX_RB_RENDER_CNTL_FLAG_MRTS2(1 << i);
+   }
+
+   for (unsigned i = 0; i < fd_patch_num_elements(&batch->rbrc_patches); i++) {
+      struct fd_cs_patch *patch = fd_patch_element(&batch->rbrc_patches, i);
+      *patch->cs = patch->val | flags;
+   }
+   util_dynarray_clear(&batch->rbrc_patches);
+}
+
 static void
 emit_msaa(struct fd_ringbuffer *ring, uint32_t nr_samples)
 {
@@ -499,6 +521,8 @@ fd5_emit_tile_init(struct fd_batch *batch) assert_dt
    struct fd_context *ctx = batch->ctx;
    struct fd_ringbuffer *ring = batch->gmem;
    struct pipe_framebuffer_state *pfb = &batch->framebuffer;
+
+   patch_render_cntl(batch, false);
 
    fd5_emit_restore(batch, ring);
 
@@ -852,6 +876,8 @@ fd5_emit_sysmem_prep(struct fd_batch *batch) assert_dt
 {
    struct fd_context *ctx = batch->ctx;
    struct fd_ringbuffer *ring = batch->gmem;
+
+   patch_render_cntl(batch, true);
 
    fd5_emit_restore(batch, ring);
 
