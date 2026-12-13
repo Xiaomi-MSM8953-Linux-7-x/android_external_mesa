@@ -17,7 +17,10 @@ BEGINC;
 static inline bool
 fd_depth_enabled(struct fd_context *ctx) assert_dt
 {
-   return ctx->zsa && ctx->zsa->depth_enabled;
+   /* A test that always passes and writes nothing does not use the buffer */
+   return ctx->zsa && ctx->zsa->depth_enabled &&
+          (ctx->zsa->depth_func != PIPE_FUNC_ALWAYS ||
+           ctx->zsa->depth_writemask);
 }
 
 static inline bool

@@ -50,7 +50,8 @@ fd5_zsa_state_create(struct pipe_context *pctx,
    so->rb_depth_cntl |=
       A5XX_RB_DEPTH_CNTL_ZFUNC(cso->depth_func); /* maps 1:1 */
 
-   if (cso->depth_enabled)
+   if (cso->depth_enabled &&
+       (cso->depth_func != PIPE_FUNC_ALWAYS || cso->depth_writemask))
       so->rb_depth_cntl |=
          A5XX_RB_DEPTH_CNTL_Z_TEST_ENABLE | A5XX_RB_DEPTH_CNTL_Z_READ_ENABLE;
 
