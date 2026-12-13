@@ -521,6 +521,7 @@ fd_batch_resource_write(struct fd_batch *batch, struct fd_resource *rsc)
     * invalidate (which may have left the write_batch state in place).
     */
    rsc->valid = true;
+   rsc->writes++;
 
    if (track->write_batch == batch)
       return;

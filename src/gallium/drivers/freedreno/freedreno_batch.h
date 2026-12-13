@@ -128,6 +128,20 @@ struct fd_batch {
     */
    BITMASK_ENUM(fd_gmem_reason) gmem_reason;
 
+   /* A clear of the whole depth/stencil buffer that the backend holds back
+    * until the flush, when it is known whether the draws use the buffer:
+    * when none does, it is cleared in memory, and the bins are drawn
+    * without it (see fd_gmem_render_tiles())
+    */
+   struct {
+      bool pending;
+      bool in_sysmem;
+      bool in_gmem; /* a later clear of a part of it went to GMEM */
+      bool skip;    /* the buffer holds the value already */
+      uint32_t value;
+      uint32_t writes;
+   } zs_clear;
+
    /* At submit time, once we've decided that this batch will use GMEM
     * rendering, the appropriate gmem state is looked up:
     */

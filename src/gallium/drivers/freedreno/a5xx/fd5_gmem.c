@@ -122,7 +122,8 @@ static void
 emit_zs(struct fd_ringbuffer *ring, struct pipe_surface *zsbuf,
         const struct fd_gmem_stateobj *gmem)
 {
-   if (zsbuf->texture) {
+   /* left out of GMEM, see fd_gmem_render_tiles() */
+   if (zsbuf->texture && !(gmem && !gmem->zsbuf_cpp[0])) {
       struct fd_resource *rsc = fd_resource(zsbuf->texture);
       enum a5xx_depth_format fmt = fd5_pipe2depth(zsbuf->format);
       uint32_t cpp = rsc->layout.cpp;
@@ -220,6 +221,119 @@ emit_zs(struct fd_ringbuffer *ring, struct pipe_surface *zsbuf,
       OUT_PKT4(ring, REG_A5XX_RB_STENCIL_INFO, 1);
       OUT_RING(ring, 0x00000000); /* RB_STENCIL_INFO */
    }
+}
+
+/* The held back clear of the depth/stencil buffer (see fd5_clear()), in
+ * memory: the buffer taken as a colour target in bypass mode, as
+ * fd5_clear_lrz() does with the LRZ buffer
+ */
+static void
+emit_zs_clear_sysmem(struct fd_batch *batch, struct fd_ringbuffer *ring) assert_dt
+{
+   struct pipe_surface *psurf = &batch->framebuffer.zsbuf;
+   struct fd_resource *rsc = fd_resource(psurf->texture);
+   unsigned lvl = psurf->level;
+   unsigned w = u_minify(rsc->b.b.width0, lvl);
+   unsigned h = u_minify(rsc->b.b.height0, lvl);
+   enum a5xx_color_fmt fmt =
+      rsc->layout.cpp == 2 ? RB5_R16_UNORM : RB5_R8G8B8A8_UNORM;
+
+   OUT_WFI5(ring);
+
+   OUT_PKT4(ring, REG_A5XX_RB_CCU_CNTL, 1);
+   OUT_RING(ring, 0x10000000);
+
+   OUT_PKT4(ring, REG_A5XX_HLSQ_UPDATE_CNTL, 1);
+   OUT_RING(ring, 0x20fffff);
+
+   OUT_PKT4(ring, REG_A5XX_GRAS_SU_CNTL, 1);
+   OUT_RING(ring, A5XX_GRAS_SU_CNTL_LINEHALFWIDTH(0.0f));
+
+   OUT_PKT4(ring, REG_A5XX_GRAS_CNTL, 1);
+   OUT_RING(ring, 0x00000000);
+
+   OUT_PKT4(ring, REG_A5XX_GRAS_CL_CNTL, 1);
+   OUT_RING(ring, 0x00000181);
+
+   OUT_PKT4(ring, REG_A5XX_GRAS_LRZ_CNTL, 1);
+   OUT_RING(ring, 0x00000000);
+
+   OUT_PKT4(ring, REG_A5XX_RB_MRT_BUF_INFO(0), 5);
+   OUT_RING(ring, A5XX_RB_MRT_BUF_INFO_COLOR_FORMAT(fmt) |
+                     A5XX_RB_MRT_BUF_INFO_COLOR_TILE_MODE(
+                        fd_resource_tile_mode(psurf->texture, lvl)) |
+                     A5XX_RB_MRT_BUF_INFO_COLOR_SWAP(WZYX));
+   OUT_RING(ring, A5XX_RB_MRT_PITCH(fd_resource_pitch(rsc, lvl)));
+   OUT_RING(ring, A5XX_RB_MRT_ARRAY_PITCH(fd_resource_layer_stride(rsc, lvl)));
+   OUT_RELOC(ring, rsc->bo, fd_resource_offset(rsc, lvl, psurf->first_layer),
+             0, 0);
+
+   OUT_PKT4(ring, REG_A5XX_RB_RENDER_CNTL, 1);
+   OUT_RING(ring, 0x00000000);
+
+   OUT_PKT4(ring, REG_A5XX_RB_DEST_MSAA_CNTL, 1);
+   OUT_RING(ring, A5XX_RB_DEST_MSAA_CNTL_SAMPLES(MSAA_ONE));
+
+   OUT_PKT4(ring, REG_A5XX_RB_BLIT_CNTL, 1);
+   OUT_RING(ring, A5XX_RB_BLIT_CNTL_BUF(BLIT_MRT0));
+
+   OUT_PKT4(ring, REG_A5XX_RB_CLEAR_CNTL, 1);
+   OUT_RING(ring, A5XX_RB_CLEAR_CNTL_FAST_CLEAR | A5XX_RB_CLEAR_CNTL_MASK(0xf));
+
+   OUT_PKT4(ring, REG_A5XX_RB_CLEAR_COLOR_DW0, 1);
+   OUT_RING(ring, batch->zs_clear.value);
+
+   OUT_PKT4(ring, REG_A5XX_VSC_RESOLVE_CNTL, 2);
+   OUT_RING(ring, A5XX_VSC_RESOLVE_CNTL_X(w) | A5XX_VSC_RESOLVE_CNTL_Y(h));
+   OUT_RING(ring, 0x00000000);
+
+   OUT_PKT4(ring, REG_A5XX_RB_CNTL, 1);
+   OUT_RING(ring, A5XX_RB_CNTL_BYPASS);
+
+   OUT_PKT4(ring, REG_A5XX_RB_RESOLVE_CNTL_1, 2);
+   OUT_RING(ring, A5XX_RB_RESOLVE_CNTL_1_X(0) | A5XX_RB_RESOLVE_CNTL_1_Y(0));
+   OUT_RING(ring, A5XX_RB_RESOLVE_CNTL_2_X(w - 1) |
+                     A5XX_RB_RESOLVE_CNTL_2_Y(h - 1));
+
+   fd5_emit_blit(batch, ring);
+
+   OUT_PKT4(ring, REG_A5XX_RB_CLEAR_CNTL, 1);
+   OUT_RING(ring, 0x00000000);
+
+   fd5_event_write(batch, ring, PC_CCU_FLUSH_COLOR_TS, true);
+   OUT_WFI5(ring);
+}
+
+/* The same in GMEM, at the start of each bin */
+static void
+emit_zs_clear_gmem(struct fd_batch *batch, struct fd_ringbuffer *ring) assert_dt
+{
+   bool samples_passed = (batch->ctx->occlusion_queries_active > 0);
+   uint32_t mask = 0x1;
+
+   if (util_format_has_stencil(util_format_description(batch->framebuffer.zsbuf.format)))
+      mask |= 0x2;
+
+   OUT_PKT4(ring, REG_A5XX_RB_RENDER_CNTL, 1);
+   OUT_RING(ring, COND(samples_passed, A5XX_RB_RENDER_CNTL_SAMPLES_PASSED));
+
+   OUT_PKT4(ring, REG_A5XX_GRAS_SC_CNTL, 1);
+   OUT_RING(ring, 0x00000008 |
+                     COND(samples_passed, A5XX_GRAS_SC_CNTL_SAMPLES_PASSED));
+
+   OUT_PKT4(ring, REG_A5XX_RB_BLIT_CNTL, 1);
+   OUT_RING(ring, A5XX_RB_BLIT_CNTL_BUF(BLIT_ZS));
+
+   OUT_PKT4(ring, REG_A5XX_RB_CLEAR_CNTL, 1);
+   OUT_RING(ring, A5XX_RB_CLEAR_CNTL_FAST_CLEAR | A5XX_RB_CLEAR_CNTL_MASK(mask));
+
+   OUT_PKT4(ring, REG_A5XX_RB_CLEAR_COLOR_DW0, 1);
+   OUT_RING(ring, batch->zs_clear.value);
+
+   fd5_emit_blit(batch, ring);
+
+   OUT_PKT4(ring, REG_A5XX_RB_CLEAR_CNTL, 1);
+   OUT_RING(ring, 0x00000000);
 }
 
 static void
@@ -390,6 +504,10 @@ fd5_emit_tile_init(struct fd_batch *batch) assert_dt
 
    if (batch->prologue)
       fd5_emit_ib(ring, batch->prologue);
+
+   if (batch->zs_clear.pending && batch->zs_clear.in_sysmem &&
+       !batch->zs_clear.skip)
+      emit_zs_clear_sysmem(batch, ring);
 
    fd5_emit_lrz_flush(batch, ring);
 
@@ -610,7 +728,7 @@ fd5_emit_tile_mem2gmem(struct fd_batch *batch, const struct fd_tile *tile)
 
 /* before IB to rendering cmds: */
 static void
-fd5_emit_tile_renderprep(struct fd_batch *batch, const struct fd_tile *tile)
+fd5_emit_tile_renderprep(struct fd_batch *batch, const struct fd_tile *tile) assert_dt
 {
    struct fd_ringbuffer *ring = batch->gmem;
    const struct fd_gmem_stateobj *gmem = batch->gmem_state;
@@ -623,6 +741,9 @@ fd5_emit_tile_renderprep(struct fd_batch *batch, const struct fd_tile *tile)
    emit_zs(ring, &pfb->zsbuf, gmem);
    emit_mrt(ring, pfb->nr_cbufs, pfb->cbufs, gmem);
    emit_msaa(ring, pfb->samples);
+
+   if (batch->zs_clear.pending && !batch->zs_clear.in_sysmem)
+      emit_zs_clear_gmem(batch, ring);
 }
 
 /*
@@ -738,6 +859,9 @@ fd5_emit_sysmem_prep(struct fd_batch *batch) assert_dt
 
    if (batch->prologue)
       fd5_emit_ib(ring, batch->prologue);
+
+   if (batch->zs_clear.pending && !batch->zs_clear.skip)
+      emit_zs_clear_sysmem(batch, ring);
 
    OUT_PKT7(ring, CP_SKIP_IB2_ENABLE_GLOBAL, 1);
    OUT_RING(ring, 0x0);

@@ -219,6 +219,28 @@ fd5_clear_lrz(struct fd_batch *batch, struct fd_resource *zsbuf, double depth)
 }
 
 static bool
+can_defer_zs_clear(struct fd_batch *batch, enum fd_buffer_mask buffers)
+{
+   struct pipe_framebuffer_state *pfb = &batch->framebuffer;
+   struct fd_resource *rsc = fd_resource(pfb->zsbuf.texture);
+   const struct util_format_description *desc =
+      util_format_description(pfb->zsbuf.format);
+
+   if (batch->num_draws || pfb->samples > 1 || rsc->lrz || rsc->stencil ||
+       rsc->layout.ubwc || pfb->zsbuf.first_layer != pfb->zsbuf.last_layer)
+      return false;
+
+   if (rsc->layout.cpp != 2 && rsc->layout.cpp != 4)
+      return false;
+
+   if (!(buffers & FD_BUFFER_DEPTH) ||
+       (util_format_has_stencil(desc) && !(buffers & FD_BUFFER_STENCIL)))
+      return false;
+
+   return true;
+}
+
+static bool
 fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
           const union pipe_color_union *color, double depth,
           unsigned stencil) assert_dt
@@ -324,6 +346,26 @@ fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
       uint32_t clear = util_pack_z_stencil(pfb->zsbuf.format, depth, stencil);
       uint32_t mask = 0;
 
+      /* The whole buffer cleared before any draw: hold the clear back until
+       * the flush (see fd_gmem_render_tiles()), as a draw with a depth test
+       * that always passes and no writes does not need the buffer in GMEM,
+       * which halves the bins.
+       */
+      if (can_defer_zs_clear(ctx->batch, buffers)) {
+         struct fd_resource *rsc = fd_resource(pfb->zsbuf.texture);
+
+         /* the clear itself is the one write since the last one in memory */
+         ctx->batch->zs_clear.pending = true;
+         ctx->batch->zs_clear.value = clear;
+         ctx->batch->zs_clear.writes = rsc->writes;
+         ctx->batch->zs_clear.skip = rsc->zs_cleared &&
+                                     rsc->zs_cleared_value == clear &&
+                                     rsc->writes == rsc->zs_cleared_writes + 1;
+         goto out;
+      }
+
+      ctx->batch->zs_clear.in_gmem = true;
+
       if (buffers & FD_BUFFER_DEPTH)
          mask |= 0x1;
 
@@ -351,6 +393,7 @@ fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
       }
    }
 
+out:
    /* disable fast clear to not interfere w/ gmem->mem, etc.. */
    OUT_PKT4(ring, REG_A5XX_RB_CLEAR_CNTL, 1);
    OUT_RING(ring, 0x00000000); /* RB_CLEAR_CNTL */

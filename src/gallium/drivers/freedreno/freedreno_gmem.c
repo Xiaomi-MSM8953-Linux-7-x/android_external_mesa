@@ -702,6 +702,22 @@ fd_gmem_render_tiles(struct fd_batch *batch)
 
    ctx->submit_count++;
 
+   if (batch->zs_clear.pending && !batch->zs_clear.in_gmem &&
+       !(batch->gmem_reason & (FD_GMEM_DEPTH_ENABLED | FD_GMEM_STENCIL_ENABLED))) {
+      const enum fd_buffer_mask zs = FD_BUFFER_DEPTH | FD_BUFFER_STENCIL;
+
+      struct fd_resource *rsc = fd_resource(batch->framebuffer.zsbuf.texture);
+
+      batch->zs_clear.in_sysmem = true;
+      rsc->zs_cleared = true;
+      rsc->zs_cleared_value = batch->zs_clear.value;
+      rsc->zs_cleared_writes = batch->zs_clear.writes;
+      batch->cleared &= ~zs;
+      batch->restore &= ~zs;
+      batch->resolve &= ~zs;
+      batch->gmem_reason &= ~FD_GMEM_CLEARS_DEPTH_STENCIL;
+   }
+
    /* Sometimes we need to flush a batch just to get a fence, with no
     * clears or draws.. in this case promote to nondraw:
     */

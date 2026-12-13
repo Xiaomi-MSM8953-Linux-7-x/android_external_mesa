@@ -430,6 +430,7 @@ fd_try_shadow_resource(struct fd_context *ctx, struct fd_resource *rsc,
 
    SWAP(rsc->bo, shadow->bo);
    SWAP(rsc->valid, shadow->valid);
+   rsc->zs_cleared = false;
 
    /* swap() doesn't work because you can't typeof() the bitfield. */
    bool temp = shadow->needs_ubwc_clear;
@@ -824,8 +825,10 @@ resource_transfer_map_unsync(struct pipe_context *pctx,
             box->x / util_format_get_blockwidth(format) * rsc->layout.cpp +
             fd_resource_offset(rsc, level, box->z);
 
-   if (usage & PIPE_MAP_WRITE)
+   if (usage & PIPE_MAP_WRITE) {
       rsc->valid = true;
+      rsc->writes++;
+   }
 
    return buf + offset;
 }

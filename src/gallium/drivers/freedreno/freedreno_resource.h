@@ -109,6 +109,15 @@ struct fd_resource {
    /* buffer range that has been initialized */
    struct util_range valid_buffer_range;
    bool valid;
+
+   /* The writes to the resource, and for a depth/stencil buffer cleared in
+    * memory (see fd_gmem_render_tiles()), the value it holds as long as
+    * there was no write after the one counted in zs_cleared_writes
+    */
+   uint32_t writes;
+   uint32_t zs_cleared_writes;
+   uint32_t zs_cleared_value;
+   bool zs_cleared;
    struct renderonly_scanout *scanout;
 
    /* reference to the resource holding stencil data for a z32_s8 texture */
