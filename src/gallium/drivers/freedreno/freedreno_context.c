@@ -657,9 +657,18 @@ fd_context_init(struct fd_context *ctx, struct pipe_screen *pscreen,
    /* lower numerical value == higher priority: */
    if (FD_DBG(HIPRIO))
       prio = screen->prio_high;
-   else if (flags & PIPE_CONTEXT_HIGH_PRIORITY)
+   else if (flags & PIPE_CONTEXT_REALTIME_PRIORITY)
       prio = screen->prio_high;
-   else if (flags & PIPE_CONTEXT_LOW_PRIORITY)
+   else if (flags & PIPE_CONTEXT_HIGH_PRIORITY) {
+      /* On A5xx with four rings, msm exposes three scheduler levels
+       * per ring. Reserve ring 0 for realtime (RenderEngine), ring 1
+       * for high (HWUI), and leave normal and low on rings 2 and 3.
+       */
+      if (screen->gen == 5 && screen->priority_mask == BITFIELD_MASK(12))
+         prio = 3;
+      else
+         prio = screen->prio_high;
+   } else if (flags & PIPE_CONTEXT_LOW_PRIORITY)
       prio = screen->prio_low;
 
    /* Some of the stats will get printed out at context destroy, so

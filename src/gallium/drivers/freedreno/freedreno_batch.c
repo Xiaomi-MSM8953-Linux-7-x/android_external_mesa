@@ -6,6 +6,12 @@
  *    Rob Clark <robclark@freedesktop.org>
  */
 
+#include "util/detect_os.h"
+#if DETECT_OS_ANDROID
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include "util/hash_table.h"
 #include "util/list.h"
 #include "util/set.h"
@@ -608,9 +614,47 @@ fd_batch_resource_read_slowpath(struct fd_batch *batch, struct fd_resource *rsc)
    fd_batch_add_resource(batch, rsc);
 }
 
+#if DETECT_OS_ANDROID
+/* On tissot Android moves a game from /top-app to /foreground when
+ * the notification shade takes focus. Keep full batches for the top
+ * app and on systems without this cpuset layout. Only sample at
+ * potential split points, never on every draw.
+ */
+static bool
+fd506_yield_to_ui(void)
+{
+   static const char foreground[] = "/foreground\n";
+   char group[sizeof(foreground)];
+   int fd = open("/proc/self/cpuset", O_RDONLY | O_CLOEXEC);
+   if (fd < 0)
+      return false;
+   ssize_t n = read(fd, group, sizeof(group));
+   close(fd);
+   return n == sizeof(foreground) - 1 && !memcmp(group, foreground, n);
+}
+#endif
+
 void
 fd_batch_check_size(struct fd_batch *batch)
 {
+#if DETECT_OS_ANDROID
+   /* A506 reliably switches rings at submit boundaries. Split only
+    * single-sample colour passes (sysmem on A506) and preserve the
+    * full state restore and cache maintenance of a regular submit.
+    */
+   struct fd_context *ctx = batch->ctx;
+   if (batch->num_draws && !(batch->num_draws % 12) &&
+       ctx->screen->gpu_id == 506 &&
+       ctx->screen->priority_mask == BITFIELD_MASK(12) &&
+       !(ctx->flags & (PIPE_CONTEXT_HIGH_PRIORITY | PIPE_CONTEXT_REALTIME_PRIORITY)) &&
+       batch->framebuffer.nr_cbufs && batch->framebuffer.samples <= 1 &&
+       !ctx->streamout.num_targets && !FD_DBG(GMEM) && fd506_yield_to_ui()) {
+      fd_submit_set_no_merge(batch->submit);
+      fd_batch_flush(batch);
+      return;
+   }
+#endif
+
    if (batch->num_draws > 100000) {
       fd_batch_flush(batch);
       return;

@@ -679,6 +679,14 @@ dri2_setup_screen(_EGLDisplay *disp)
    disp->Extensions.NV_context_priority_realtime =
       disp->Extensions.IMG_context_priority &
       (1 << __EGL_CONTEXT_PRIORITY_REALTIME_BIT);
+#else
+   /* The FD506 with four hardware rings has a dedicated realtime
+    * ring. Allow SurfaceFlinger (AID_SYSTEM) to request it, so that
+    * HWUI can use high priority without competing with composition.
+    */
+   if (getuid() == 1000 && pscreen->caps.context_priority_mask == 0xfff &&
+       !strcmp(pscreen->get_name(pscreen), "FD506"))
+      disp->Extensions.NV_context_priority_realtime = EGL_TRUE;
 #endif
 
    disp->Extensions.EXT_pixel_format_float = EGL_TRUE;
